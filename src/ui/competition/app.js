@@ -27,9 +27,12 @@
     viewMode: 'frames',
     lastSeekSec: 0.0,
 
-    // Target coordinates
+    // Target coordinates & Task 07E Q&A state
+    submissionTaskType: 'kis', // 'kis' or 'qa'
     targetStartSec: 0.0,
     targetEndSec: 0.0,
+    qaTimeMs: 0,
+    activeCandidateOcrText: '',
 
     // Video modal & scrubbing
     isVideoModalOpen: false,
@@ -153,20 +156,35 @@
     addWrongAttemptBtn: document.getElementById('addWrongAttemptBtn'),
     resetWrongAttemptsBtn: document.getElementById('resetWrongAttemptsBtn'),
 
-    // Left Sidebar: Target Coordinates & Submission
+    // Target Coordinates & Submission (KIS & Task 07E Q&A)
+    submitTaskKisBtn: document.getElementById('submitTaskKisBtn'),
+    submitTaskQaBtn: document.getElementById('submitTaskQaBtn'),
     targetStatusBadge: document.getElementById('targetStatusBadge'),
     targetVideoId: document.getElementById('targetVideoId'),
+    kisDurationField: document.getElementById('kisDurationField'),
     targetDurationVal: document.getElementById('targetDurationVal'),
+    kisSubmitControls: document.getElementById('kisSubmitControls'),
     targetStartSec: document.getElementById('targetStartSec'),
     targetEndSec: document.getElementById('targetEndSec'),
     targetMsBounds: document.getElementById('targetMsBounds'),
     presetTightBtn: document.getElementById('presetTightBtn'),
     presetShotBtn: document.getElementById('presetShotBtn'),
     presetWindowBtn: document.getElementById('presetWindowBtn'),
+    qaSubmitPanel: document.getElementById('qaSubmitPanel'),
+    qaQuestionInput: document.getElementById('qaQuestionInput'),
+    qaTimeMsInput: document.getElementById('qaTimeMsInput'),
+    qaSyncPlayheadBtn: document.getElementById('qaSyncPlayheadBtn'),
+    qaExtractOcrDigitsBtn: document.getElementById('qaExtractOcrDigitsBtn'),
+    qaAnswerInput: document.getElementById('qaAnswerInput'),
+    qaFormatSelect: document.getElementById('qaFormatSelect'),
+    qaPreviewText: document.getElementById('qaPreviewText'),
     subDryRunCheck: document.getElementById('subDryRunCheck'),
     subAllowDuplicateCheck: document.getElementById('subAllowDuplicateCheck'),
+    kisSubmissionActions: document.getElementById('kisSubmissionActions'),
+    qaSubmissionActions: document.getElementById('qaSubmissionActions'),
     submitTargetRangeBtn: document.getElementById('submitTargetRangeBtn'),
     quickSubmitPlayheadBtn: document.getElementById('quickSubmitPlayheadBtn'),
+    submitQaBtn: document.getElementById('submitQaBtn'),
 
     // Left Sidebar: Submission Stream
     historyCountBadge: document.getElementById('historyCountBadge'),
@@ -441,10 +459,20 @@
       else if (status === 'WRONG' || status === 'REJECTED') badgeClass = 'wrong';
       else if (status.includes('DUPLICATE')) badgeClass = 'duplicate';
 
+      const isQa = String(entry.task_type || '').toUpperCase() === 'QA';
+      const tagClass = isQa ? 'history-task-tag qa' : 'history-task-tag';
+      const tagLabel = isQa ? 'QA' : 'KIS';
+      const titleText = isQa
+        ? (entry.formatted_text || entry.answer_text || entry.video_id || 'QA')
+        : (entry.video_id || '');
+      const subText = isQa
+        ? `${entry.video_id || '-'} @ ${entry.time_ms || 0}ms`
+        : `${entry.start_ms}ms - ${entry.end_ms}ms`;
+
       item.innerHTML = `
         <div class="history-details">
-          <span class="history-vid">${entry.video_id}</span>
-          <span class="history-ms">${entry.start_ms}ms - ${entry.end_ms}ms</span>
+          <span class="history-vid"><span class="${tagClass}">${tagLabel}</span>${titleText}</span>
+          <span class="history-ms">${subText}</span>
         </div>
         <span class="history-badge ${badgeClass}">${status}</span>
       `;
@@ -460,6 +488,7 @@
     if (!candidate) return;
     state.activeCandidate = candidate;
     state.activeVideoId = candidate.video_id;
+    state.activeCandidateOcrText = candidate.text_detected ? String(candidate.text_detected) : '';
 
     dom.targetStatusBadge.textContent = 'TARGET ACTIVE';
     dom.targetStatusBadge.className = 'target-status-badge active';
@@ -469,6 +498,10 @@
     const start = Number(candidate.start_sec) || 0.0;
     const rawEnd = Number(candidate.end_sec) || (start + 5.0);
     const seq = getSequenceBounds(candidate);
+    const qaRefSec = candidate.timestamp_sec !== undefined
+      ? Number(candidate.timestamp_sec)
+      : ((start + rawEnd) / 2);
+    syncQaTimeMs(qaRefSec, false);
 
     if (seq) {
       updateTargetInputs(seq.startSec, seq.endSec);
@@ -524,6 +557,137 @@
     const s = Math.max(0, center - 2.5);
     const e = center + 2.5;
     updateTargetInputs(s, e);
+  }
+
+  // =========================================================================
+  // Task 07E: Competition Q&A Controls, Digit Validation & Submission
+  // =========================================================================
+
+  const SUBMISSION_TASK_STORAGE_KEY = 'kis_submission_task_type';
+
+  function setSubmissionTaskType(taskType, persist = true) {
+    const normalized = String(taskType || 'kis').toLowerCase() === 'qa' ? 'qa' : 'kis';
+    state.submissionTaskType = normalized;
+    const isQa = normalized === 'qa';
+
+    document.body.classList.toggle('task-mode-qa', isQa);
+    if (dom.submitTaskKisBtn) dom.submitTaskKisBtn.classList.toggle('active', !isQa);
+    if (dom.submitTaskQaBtn) dom.submitTaskQaBtn.classList.toggle('active', isQa);
+    if (dom.kisDurationField) dom.kisDurationField.classList.toggle('hidden', isQa);
+    if (dom.kisSubmitControls) dom.kisSubmitControls.classList.toggle('hidden', isQa);
+    if (dom.kisSubmissionActions) dom.kisSubmissionActions.classList.toggle('hidden', isQa);
+    if (dom.qaSubmitPanel) dom.qaSubmitPanel.classList.toggle('hidden', !isQa);
+    if (dom.qaSubmissionActions) dom.qaSubmissionActions.classList.toggle('hidden', !isQa);
+
+    if (persist) {
+      try {
+        localStorage.setItem(SUBMISSION_TASK_STORAGE_KEY, normalized);
+      } catch (err) {
+        console.warn('[QA] Failed to persist task type:', err);
+      }
+    }
+    updateQaPayloadPreview();
+  }
+
+  function syncQaTimeMs(value, isMs = false) {
+    const ms = isMs
+      ? Math.max(0, Math.round(Number(value) || 0))
+      : secondsToMs(value);
+    state.qaTimeMs = ms;
+    if (dom.qaTimeMsInput && document.activeElement !== dom.qaTimeMsInput) {
+      dom.qaTimeMsInput.value = String(ms);
+    }
+    updateQaPayloadPreview();
+  }
+
+  function updateQaPayloadPreview() {
+    if (!dom.qaPreviewText) return;
+    const rawAns = dom.qaAnswerInput ? dom.qaAnswerInput.value.trim() : '';
+    const digitsOnly = rawAns.replace(/[^0-9]/g, '');
+    const fmt = dom.qaFormatSelect ? dom.qaFormatSelect.value : 'aic_grounded';
+    const rawVid = dom.targetVideoId ? dom.targetVideoId.value.trim() : '';
+    const cleanVid = rawVid.replace(/\.mp4$/i, '').trim() || '?';
+    const ms = dom.qaTimeMsInput ? Math.max(0, Math.round(Number(dom.qaTimeMsInput.value) || 0)) : state.qaTimeMs;
+
+    const ansDisplay = digitsOnly || '?';
+    if (fmt === 'plain') {
+      dom.qaPreviewText.textContent = ansDisplay;
+    } else if (fmt === 'qa_prefixed') {
+      dom.qaPreviewText.textContent = `QA-${ansDisplay}-${cleanVid}-${ms}`;
+    } else {
+      dom.qaPreviewText.textContent = `${ansDisplay}-${cleanVid}-${ms}`;
+    }
+  }
+
+  function extractOcrDigitsToQa() {
+    const ocrText = state.activeCandidateOcrText || '';
+    const matches = ocrText.match(/[0-9]+/g);
+    if (!matches || matches.length === 0) {
+      alert('[INFO] No numeric digits (0-9) found in the active frame OCR text.');
+      return;
+    }
+    if (dom.qaAnswerInput) {
+      dom.qaAnswerInput.value = matches[0];
+      dom.qaAnswerInput.focus();
+      dom.qaAnswerInput.select();
+    }
+    updateQaPayloadPreview();
+  }
+
+  async function submitQaPayload() {
+    const rawAns = dom.qaAnswerInput ? dom.qaAnswerInput.value.trim() : '';
+    if (!/^[0-9]+$/.test(rawAns)) {
+      alert('[ERROR] Q&A answer must contain strictly digits 0-9 (no spaces or letters).');
+      if (dom.qaAnswerInput) dom.qaAnswerInput.focus();
+      return;
+    }
+
+    const fmt = dom.qaFormatSelect ? dom.qaFormatSelect.value : 'aic_grounded';
+    const rawVid = dom.targetVideoId ? dom.targetVideoId.value.trim() : '';
+    const cleanVid = rawVid.replace(/\.mp4$/i, '').trim();
+    if (fmt === 'aic_grounded' && !cleanVid) {
+      alert('[ERROR] Please select a candidate or enter Video ID for QA-<ans>-<vid>-<ms>.');
+      return;
+    }
+
+    const ms = dom.qaTimeMsInput ? Math.max(0, Math.round(Number(dom.qaTimeMsInput.value) || 0)) : state.qaTimeMs;
+    const payload = {
+      task_type: 'qa',
+      answer_text: rawAns,
+      qa_format: fmt,
+      video_id: cleanVid,
+      time_ms: ms,
+      evaluation_id: dom.dresEvalId.value.trim() || state.dresStatus.evaluation_id,
+      dry_run: dom.subDryRunCheck.checked,
+      allow_duplicate: dom.subAllowDuplicateCheck.checked
+    };
+
+    if (dom.submitQaBtn) dom.submitQaBtn.disabled = true;
+    try {
+      const res = await fetch('/api/dres/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Q&A submission request rejected');
+      }
+
+      const status = (data.status || 'SUBMITTED').toUpperCase();
+      console.log(`[QA RESPONSE] ${status}:`, data);
+      if (status === 'WRONG' || status === 'REJECTED') {
+        state.wrongAttempts += 1;
+        calculateScoreDecay();
+      }
+      await fetchDresStatus();
+      return data;
+    } catch (err) {
+      alert(`[QA SUBMISSION ERROR] ${err.message}`);
+      throw err;
+    } finally {
+      if (dom.submitQaBtn) dom.submitQaBtn.disabled = false;
+    }
   }
 
   // =========================================================================
@@ -1818,6 +1982,7 @@
     if (dom.videoTimelineSlider) {
       dom.videoTimelineSlider.value = newTime;
     }
+    syncQaTimeMs(newTime, false);
     updateTimelineHighlight();
   }
 
@@ -1898,6 +2063,10 @@
 
         card.addEventListener('click', () => {
           dom.modalVideoPlayer.currentTime = f.timestamp_sec;
+          if (Array.isArray(f.ocr_texts) && f.ocr_texts.length > 0) {
+            state.activeCandidateOcrText = f.ocr_texts.join(' ');
+          }
+          syncQaTimeMs(f.timestamp_sec, false);
         });
 
         dom.filmstripCarousel.appendChild(card);
@@ -1937,6 +2106,9 @@
     if (isEditableInput) {
       if (e.key === 'Enter' && e.target === dom.queryInput) {
         executeSearch();
+      } else if (e.key === 'Enter' && e.target === dom.qaAnswerInput) {
+        e.preventDefault();
+        submitQaPayload();
       }
       return;
     }
@@ -1977,14 +2149,34 @@
         updateTargetInputs(state.markInSec, state.markOutSec);
         e.preventDefault();
       } else if (k === 's' || k === 'S') {
-        submitPlayheadInterval();
+        if (state.submissionTaskType === 'qa') {
+          const curr = (dom.modalVideoPlayer && dom.modalVideoPlayer.readyState >= 1)
+            ? dom.modalVideoPlayer.currentTime
+            : (state.lastSeekSec || 0.0);
+          syncQaTimeMs(curr, false);
+          if (dom.qaAnswerInput && /^[0-9]+$/.test(dom.qaAnswerInput.value.trim())) {
+            submitQaPayload();
+          } else if (dom.qaAnswerInput) {
+            dom.qaAnswerInput.focus();
+          }
+        } else {
+          submitPlayheadInterval();
+        }
         e.preventDefault();
       }
       return;
     }
 
     if (e.key === 's' || e.key === 'S') {
-      submitCurrentTargetRange();
+      if (state.submissionTaskType === 'qa') {
+        if (dom.qaAnswerInput && /^[0-9]+$/.test(dom.qaAnswerInput.value.trim())) {
+          submitQaPayload();
+        } else if (dom.qaAnswerInput) {
+          dom.qaAnswerInput.focus();
+        }
+      } else {
+        submitCurrentTargetRange();
+      }
       e.preventDefault();
     }
   }
@@ -2250,7 +2442,49 @@
       updateTargetInputs(dom.targetStartSec.value, dom.targetEndSec.value);
     });
 
-    // Sidebar Submit Buttons
+    // Sidebar Submit Buttons (KIS & Task 07E Q&A)
+    if (dom.submitTaskKisBtn) {
+      dom.submitTaskKisBtn.addEventListener('click', () => setSubmissionTaskType('kis', true));
+    }
+    if (dom.submitTaskQaBtn) {
+      dom.submitTaskQaBtn.addEventListener('click', () => setSubmissionTaskType('qa', true));
+    }
+    if (dom.targetVideoId) {
+      dom.targetVideoId.addEventListener('input', updateQaPayloadPreview);
+    }
+    if (dom.qaTimeMsInput) {
+      dom.qaTimeMsInput.addEventListener('input', () => {
+        state.qaTimeMs = Math.max(0, Math.round(Number(dom.qaTimeMsInput.value) || 0));
+        updateQaPayloadPreview();
+      });
+    }
+    if (dom.qaSyncPlayheadBtn) {
+      dom.qaSyncPlayheadBtn.addEventListener('click', () => {
+        const curr = (dom.modalVideoPlayer && dom.modalVideoPlayer.readyState >= 1)
+          ? dom.modalVideoPlayer.currentTime
+          : (state.lastSeekSec || 0.0);
+        if (dom.qaTimeMsInput) dom.qaTimeMsInput.value = String(secondsToMs(curr));
+        syncQaTimeMs(curr, false);
+      });
+    }
+    if (dom.qaExtractOcrDigitsBtn) {
+      dom.qaExtractOcrDigitsBtn.addEventListener('click', extractOcrDigitsToQa);
+    }
+    if (dom.qaAnswerInput) {
+      dom.qaAnswerInput.addEventListener('input', () => {
+        const cleaned = dom.qaAnswerInput.value.replace(/[^0-9]/g, '');
+        if (dom.qaAnswerInput.value !== cleaned) {
+          dom.qaAnswerInput.value = cleaned;
+        }
+        updateQaPayloadPreview();
+      });
+    }
+    if (dom.qaFormatSelect) {
+      dom.qaFormatSelect.addEventListener('change', updateQaPayloadPreview);
+    }
+    if (dom.submitQaBtn) {
+      dom.submitQaBtn.addEventListener('click', submitQaPayload);
+    }
     dom.submitTargetRangeBtn.addEventListener('click', submitCurrentTargetRange);
     dom.quickSubmitPlayheadBtn.addEventListener('click', submitPlayheadInterval);
 
@@ -2286,6 +2520,7 @@
     player.addEventListener('timeupdate', () => {
       dom.modalTimeIndicator.textContent = `${formatTime(player.currentTime)} / ${formatTime(player.duration)}`;
       dom.videoTimelineSlider.value = player.currentTime;
+      syncQaTimeMs(player.currentTime, false);
       updateTimelineHighlight();
     });
 
@@ -2293,6 +2528,7 @@
       state.currentVideoDuration = player.duration;
       dom.videoTimelineSlider.max = player.duration;
       dom.modalTimeIndicator.textContent = `${formatTime(player.currentTime)} / ${formatTime(player.duration)}`;
+      syncQaTimeMs(player.currentTime, false);
       updateTimelineHighlight();
       renderTimelineHitMarkers(state.activeVideoId);
     });
@@ -2309,7 +2545,9 @@
     });
 
     dom.videoTimelineSlider.addEventListener('input', (e) => {
-      player.currentTime = parseFloat(e.target.value);
+      const val = parseFloat(e.target.value);
+      player.currentTime = val;
+      syncQaTimeMs(val, false);
     });
 
     // Global Keydown
@@ -2331,6 +2569,16 @@
       if (dom.dockedPlayerPanel) dom.dockedPlayerPanel.classList.add('hidden');
     }
     loadViewMode();
+    try {
+      const savedTaskType = localStorage.getItem(SUBMISSION_TASK_STORAGE_KEY);
+      if (savedTaskType === 'qa' || savedTaskType === 'kis') {
+        setSubmissionTaskType(savedTaskType, false);
+      } else {
+        setSubmissionTaskType('kis', false);
+      }
+    } catch (err) {
+      setSubmissionTaskType('kis', false);
+    }
     loadAllowedBatches();
     updateExcludedVideosUI();
     initEventListeners();

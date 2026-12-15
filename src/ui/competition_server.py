@@ -5,6 +5,7 @@ Decoupled from internal debug tools to ensure maximum ergonomics and stability d
 """
 
 import argparse
+import asyncio
 import os
 from pathlib import Path
 from typing import Any, Dict, Generator, List, Optional
@@ -151,6 +152,18 @@ def configure_windows_asyncio_exception_handler() -> None:
         loop.set_exception_handler(custom_handler)
     except Exception as e:
         logger.debug(f"Could not set custom asyncio exception handler: {e}")
+
+
+@app.on_event("shutdown")
+def release_resources_on_shutdown() -> None:
+    """Releases cached search engine resources cleanly when server shuts down."""
+    global _search_engine
+    if _search_engine is not None:
+        try:
+            _search_engine.safe_unload()
+        except Exception as e:
+            logger.debug(f"Ignored cleanup error during shutdown: {e}")
+        _search_engine = None
 
 
 @app.get("/api/health")
@@ -847,30 +860,19 @@ def clear_dres_cache() -> Dict[str, Any]:
 @app.post("/api/dres/submit")
 def submit_to_dres(payload: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Submits a KIS candidate moment to DRES API v2 (or simulates in dry-run mode)
-    with millisecond conversion, extension stripping, and duplicate suppression.
+    Submits either a KIS moment or a Q&A numeric ('0'-'9') answer to DRES API v2
+    (or simulates in dry-run mode) with duplicate suppression and stream logging.
     """
     from src.submission.dres_client import (
         create_kis_submission_payload,
+        create_qa_submission_payload,
         format_media_item_name,
         seconds_to_ms
     )
 
-    video_id = str(payload.get("video_id", "")).strip()
-    if not video_id:
-        raise HTTPException(status_code=400, detail="video_id is required.")
-
-    try:
-        start_sec = float(payload.get("start_sec", 0.0))
-        end_sec = float(payload.get("end_sec", 0.0))
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="start_sec and end_sec must be valid numbers.")
-
-    if start_sec < 0.0 or end_sec < start_sec:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid interval: start_sec ({start_sec}) must be >= 0 and <= end_sec ({end_sec})."
-        )
+    task_type = str(payload.get("task_type") or "kis").strip().lower()
+    if task_type not in ("kis", "qa"):
+        raise HTTPException(status_code=400, detail="task_type must be 'kis' or 'qa'.")
 
     global _dres_eval_id
     explicit_eval = str(payload.get("evaluation_id", "")).strip()
@@ -879,33 +881,93 @@ def submit_to_dres(payload: Dict[str, Any]) -> Dict[str, Any]:
     eval_id = explicit_eval or _dres_eval_id or "offline_kis_eval"
     dry_run = bool(payload.get("dry_run", False))
     allow_duplicate = bool(payload.get("allow_duplicate", False))
-
     client = get_dres_client()
-    raw_collection = payload.get("collection_name")
-    collection_name = (
-        str(raw_collection).strip() or None
-        if raw_collection is not None and str(raw_collection).strip()
-        else client.collection_name
-    )
 
-    clean_id = format_media_item_name(video_id)
-    start_ms = seconds_to_ms(start_sec)
-    end_ms = seconds_to_ms(end_sec)
-    dres_payload = create_kis_submission_payload(clean_id, start_sec, end_sec, collection_name=collection_name)
+    if task_type == "qa":
+        qa_format = str(payload.get("qa_format") or "aic_grounded").strip().lower()
+        raw_answer = str(payload.get("answer_text") or "").strip()
+        raw_vid = str(payload.get("video_id") or "").strip()
+        clean_id = format_media_item_name(raw_vid) if raw_vid else ""
 
-    cache_key = (eval_id, clean_id, start_ms, end_ms)
+        try:
+            if payload.get("time_ms") is not None:
+                time_ms = max(0, int(round(float(payload["time_ms"]))))
+            else:
+                ts_sec = float(payload.get("timestamp_sec", payload.get("start_sec", 0.0)))
+                time_ms = seconds_to_ms(ts_sec)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="time_ms / timestamp_sec must be a valid number.")
+
+        try:
+            dres_payload = create_qa_submission_payload(
+                answer_text=raw_answer,
+                video_id=clean_id,
+                time_ms=time_ms,
+                qa_format=qa_format,
+            )
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+
+        formatted_text = dres_payload["answerSets"][0]["answers"][0]["text"]
+        cache_key: Any = ("QA", eval_id, formatted_text)
+        summary_label = formatted_text
+        extra_fields: Dict[str, Any] = {
+            "task_type": "QA",
+            "qa_format": qa_format,
+            "answer_text": raw_answer,
+            "formatted_text": formatted_text,
+            "video_id": clean_id,
+            "time_ms": time_ms,
+            "start_ms": time_ms,
+            "end_ms": time_ms,
+        }
+    else:
+        video_id = str(payload.get("video_id", "")).strip()
+        if not video_id:
+            raise HTTPException(status_code=400, detail="video_id is required.")
+
+        try:
+            start_sec = float(payload.get("start_sec", 0.0))
+            end_sec = float(payload.get("end_sec", 0.0))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="start_sec and end_sec must be valid numbers.")
+
+        if start_sec < 0.0 or end_sec < start_sec:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid interval: start_sec ({start_sec}) must be >= 0 and <= end_sec ({end_sec})."
+            )
+
+        raw_collection = payload.get("collection_name")
+        collection_name = (
+            str(raw_collection).strip() or None
+            if raw_collection is not None and str(raw_collection).strip()
+            else client.collection_name
+        )
+
+        clean_id = format_media_item_name(video_id)
+        start_ms = seconds_to_ms(start_sec)
+        end_ms = seconds_to_ms(end_sec)
+        dres_payload = create_kis_submission_payload(clean_id, start_sec, end_sec, collection_name=collection_name)
+        cache_key = (eval_id, clean_id, start_ms, end_ms)
+        summary_label = f"{clean_id} [{start_ms}ms - {end_ms}ms]"
+        extra_fields = {
+            "task_type": "KIS",
+            "video_id": clean_id,
+            "start_ms": start_ms,
+            "end_ms": end_ms,
+        }
 
     # Check duplicate submission cache
     if not allow_duplicate and cache_key in client._submitted_cache:
-        msg = f"[DUPLICATE] {clean_id} [{start_ms}ms - {end_ms}ms] was already submitted for this query."
+        msg = f"[DUPLICATE] {summary_label} was already submitted for this query."
         logger.warning(msg)
         return {
             "status": "DUPLICATE_PREVENTED",
             "message": msg,
-            "video_id": clean_id,
-            "start_ms": start_ms,
-            "end_ms": end_ms,
-            "payload": dres_payload
+            "evaluation_id": eval_id,
+            **extra_fields,
+            "payload": dres_payload,
         }
 
     # Dry-run or offline mode when no live DRES server session is active
@@ -913,54 +975,56 @@ def submit_to_dres(payload: Dict[str, Any]) -> Dict[str, Any]:
         client._submitted_cache.add(cache_key)
         entry = {
             "mode": "DRY_RUN",
-            "video_id": clean_id,
-            "start_ms": start_ms,
-            "end_ms": end_ms,
             "evaluation_id": eval_id,
-            "status": "DRY_RUN_ACCEPTED"
+            "status": "DRY_RUN_ACCEPTED",
+            **extra_fields,
         }
         _dres_history.append(entry)
-        logger.info(f"[OK] Dry-run KIS submission recorded: {clean_id} [{start_ms}ms - {end_ms}ms]")
+        logger.info(f"[OK] Dry-run {extra_fields['task_type']} submission recorded: {summary_label}")
         return {
             "status": "DRY_RUN_ACCEPTED",
-            "message": f"[OK] Dry-Run Accepted: {clean_id} [{start_ms}ms - {end_ms}ms]",
+            "message": f"[OK] Dry-Run Accepted: {summary_label}",
             "evaluation_id": eval_id,
-            "video_id": clean_id,
-            "start_ms": start_ms,
-            "end_ms": end_ms,
-            "payload": dres_payload
+            **extra_fields,
+            "payload": dres_payload,
         }
 
     # Live DRES server submission
     try:
-        server_resp = client.submit_kis(
-            evaluation_id=eval_id,
-            video_id=clean_id,
-            start_sec=start_sec,
-            end_sec=end_sec,
-            allow_duplicate=allow_duplicate,
-            collection_name=collection_name
-        )
+        if task_type == "qa":
+            server_resp = client.submit_qa(
+                evaluation_id=eval_id,
+                answer_text=extra_fields["answer_text"],
+                video_id=extra_fields["video_id"],
+                time_ms=extra_fields["time_ms"],
+                qa_format=extra_fields["qa_format"],
+                allow_duplicate=allow_duplicate,
+            )
+        else:
+            server_resp = client.submit_kis(
+                evaluation_id=eval_id,
+                video_id=clean_id,
+                start_sec=start_sec,
+                end_sec=end_sec,
+                allow_duplicate=allow_duplicate,
+                collection_name=collection_name,
+            )
         sub_status = str(server_resp.get("submission", server_resp.get("status", "SUBMITTED"))).upper()
         entry = {
             "mode": "LIVE",
-            "video_id": clean_id,
-            "start_ms": start_ms,
-            "end_ms": end_ms,
             "evaluation_id": eval_id,
             "status": sub_status,
-            "response": server_resp
+            "response": server_resp,
+            **extra_fields,
         }
         _dres_history.append(entry)
         return {
             "status": sub_status,
-            "message": f"[OK] DRES Live Response ({sub_status}): {clean_id} [{start_ms}ms - {end_ms}ms]",
+            "message": f"[OK] DRES Live Response ({sub_status}): {summary_label}",
             "evaluation_id": eval_id,
-            "video_id": clean_id,
-            "start_ms": start_ms,
-            "end_ms": end_ms,
+            **extra_fields,
             "payload": dres_payload,
-            "server_response": server_resp
+            "server_response": server_resp,
         }
     except Exception as e:
         logger.error(f"[ERROR] Live DRES submission failed: {e}")
@@ -987,7 +1051,13 @@ def main() -> None:
     args = parser.parse_args()
 
     logger.info(f"[INFO] Launching KIS Competition Workstation on http://{args.host}:{args.port}")
-    uvicorn.run("src.ui.competition_server:app", host=args.host, port=args.port, reload=args.reload)
+    uvicorn.run(
+        "src.ui.competition_server:app",
+        host=args.host,
+        port=args.port,
+        reload=args.reload,
+        timeout_graceful_shutdown=2,
+    )
 
 
 if __name__ == "__main__":

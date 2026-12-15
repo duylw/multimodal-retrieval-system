@@ -4,6 +4,7 @@ Implements the VBS / AI Challenge REST API v2 specification for Known-Item Searc
 """
 
 import argparse
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -84,6 +85,56 @@ def create_kis_submission_payload(
     }
 
 
+_QA_DIGITS_RE = re.compile(r"^[0-9]+$")
+
+
+def validate_qa_digits(answer_text: str) -> str:
+    """Validates that a Q&A answer string consists strictly of ASCII digits '0'-'9'."""
+    cleaned = str(answer_text or "").strip()
+    if not cleaned or not _QA_DIGITS_RE.fullmatch(cleaned):
+        raise ValueError("Q&A answer must be a non-empty string containing strictly digits '0'-'9'.")
+    return cleaned
+
+
+def create_qa_submission_payload(
+    answer_text: str,
+    video_id: Optional[str] = None,
+    time_ms: Optional[int] = None,
+    qa_format: str = "aic_grounded",
+) -> Dict[str, Any]:
+    """
+    Build a valid DRES API v2 Q&A submission dictionary.
+
+    Formats:
+    - aic_grounded: {"answerSets": [{"answers": [{"text": "<ANSWER>-<VIDEO_ID>-<TIME_MS>"}]}]}
+    - qa_prefixed:  {"answerSets": [{"answers": [{"text": "QA-<ANSWER>-<VIDEO_ID>-<TIME_MS>"}]}]}
+    - plain:        {"answerSets": [{"answers": [{"text": "<ANSWER>"}]}]}
+    """
+    clean_ans = validate_qa_digits(answer_text)
+    fmt = str(qa_format or "aic_grounded").strip().lower()
+    if fmt == "plain":
+        formatted_text = clean_ans
+    elif fmt in ("aic_grounded", "qa_prefixed"):
+        clean_id = format_media_item_name(video_id or "")
+        if not clean_id:
+            raise ValueError("Video ID is required for grounded Q&A submission (<ans>-<vid>-<ms>).")
+        if time_ms is None:
+            raise ValueError("time_ms is required for grounded Q&A submission.")
+        clean_ms = int(round(max(0, int(time_ms))))
+        base_str = f"{clean_ans}-{clean_id}-{clean_ms}"
+        formatted_text = f"QA-{base_str}" if fmt == "qa_prefixed" else base_str
+    else:
+        raise ValueError(f"Unsupported qa_format '{qa_format}'. Expected 'aic_grounded', 'qa_prefixed', or 'plain'.")
+
+    return {
+        "answerSets": [
+            {
+                "answers": [{"text": formatted_text}]
+            }
+        ]
+    }
+
+
 def calculate_kis_score(
     elapsed_sec: float,
     time_limit_sec: float,
@@ -133,7 +184,7 @@ class DRESClient:
         self.base_url = base_url.rstrip("/")
         self.session_id = session_id
         self.collection_name: Optional[str] = collection_name.strip() if collection_name and collection_name.strip() else None
-        self._submitted_cache: Set[Tuple[str, str, int, int]] = set()
+        self._submitted_cache: Set[Tuple[Any, ...]] = set()
 
     def set_session_id(self, session_id: str) -> None:
         """Set or update the active session ID token."""
@@ -212,56 +263,34 @@ class DRESClient:
         logger.warning("[WARNING] No evaluation found on server.")
         return None
 
-    def submit_kis(
+    def _post_submission(
         self,
         evaluation_id: str,
-        video_id: str,
-        start_sec: float,
-        end_sec: float,
-        timeout: float = 10.0,
+        payload: Dict[str, Any],
+        cache_key: Tuple[Any, ...],
         allow_duplicate: bool = False,
-        collection_name: Optional[str] = None
+        timeout: float = 10.0,
+        duplicate_label: str = "",
     ) -> Dict[str, Any]:
-        """
-        Submit a candidate video moment to DRES server via:
-        POST /api/v2/submit/{evaluationID}?session={sessionID}
-
-        Guards against duplicate submissions for the same (evaluation, video, start, end).
-        """
+        """Shared DRES API v2 POST /api/v2/submit handler with duplicate suppression."""
         if not self.session_id:
             raise ValueError("No session_id configured. Call login() or set_session_id() first.")
 
-        clean_id = format_media_item_name(video_id)
-        start_ms = seconds_to_ms(start_sec)
-        end_ms = seconds_to_ms(end_sec)
-        effective_collection = (
-            collection_name.strip()
-            if collection_name is not None and collection_name.strip()
-            else self.collection_name
-        )
-        cache_key = (evaluation_id, clean_id, start_ms, end_ms)
-
         if not allow_duplicate and cache_key in self._submitted_cache:
             warning_msg = (
-                f"[WARNING] Duplicate submission prevented: {clean_id} "
-                f"[{start_ms}ms - {end_ms}ms] already submitted for eval {evaluation_id}."
+                f"[WARNING] Duplicate submission prevented: {duplicate_label or cache_key} "
+                f"already submitted for eval {evaluation_id}."
             )
             logger.warning(warning_msg)
             return {
                 "status": "DUPLICATE_PREVENTED",
                 "message": warning_msg,
-                "payload": create_kis_submission_payload(clean_id, start_sec, end_sec, effective_collection)
+                "payload": payload,
             }
 
-        payload = create_kis_submission_payload(clean_id, start_sec, end_sec, effective_collection)
         url = f"{self.base_url}/api/v2/submit/{evaluation_id}"
         params = {"session": self.session_id}
         headers = {"Content-Type": "application/json"}
-
-        logger.info(
-            f"[INFO] Submitting KIS answer: {clean_id} [{start_ms}ms - {end_ms}ms] "
-            f"to evaluation '{evaluation_id}'..."
-        )
 
         try:
             resp = requests.post(url, json=payload, params=params, headers=headers, timeout=timeout)
@@ -282,6 +311,80 @@ class DRESClient:
         except requests.exceptions.RequestException as e:
             logger.error(f"[ERROR] Failed to submit answer to DRES: {e}")
             raise
+
+    def submit_kis(
+        self,
+        evaluation_id: str,
+        video_id: str,
+        start_sec: float,
+        end_sec: float,
+        timeout: float = 10.0,
+        allow_duplicate: bool = False,
+        collection_name: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Submit a candidate video moment to DRES server via:
+        POST /api/v2/submit/{evaluationID}?session={sessionID}
+
+        Guards against duplicate submissions for the same (evaluation, video, start, end).
+        """
+        clean_id = format_media_item_name(video_id)
+        start_ms = seconds_to_ms(start_sec)
+        end_ms = seconds_to_ms(end_sec)
+        effective_collection = (
+            collection_name.strip()
+            if collection_name is not None and collection_name.strip()
+            else self.collection_name
+        )
+        cache_key = (evaluation_id, clean_id, start_ms, end_ms)
+        payload = create_kis_submission_payload(clean_id, start_sec, end_sec, effective_collection)
+
+        logger.info(
+            f"[INFO] Submitting KIS answer: {clean_id} [{start_ms}ms - {end_ms}ms] "
+            f"to evaluation '{evaluation_id}'..."
+        )
+        return self._post_submission(
+            evaluation_id=evaluation_id,
+            payload=payload,
+            cache_key=cache_key,
+            allow_duplicate=allow_duplicate,
+            timeout=timeout,
+            duplicate_label=f"{clean_id} [{start_ms}ms - {end_ms}ms]",
+        )
+
+    def submit_qa(
+        self,
+        evaluation_id: str,
+        answer_text: str,
+        video_id: Optional[str] = None,
+        time_ms: Optional[int] = None,
+        qa_format: str = "aic_grounded",
+        timeout: float = 10.0,
+        allow_duplicate: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Submit a Q&A numeric answer ('0'-'9') to DRES server via:
+        POST /api/v2/submit/{evaluationID}?session={sessionID}.
+        """
+        payload = create_qa_submission_payload(
+            answer_text=answer_text,
+            video_id=video_id,
+            time_ms=time_ms,
+            qa_format=qa_format,
+        )
+        formatted_text = payload["answerSets"][0]["answers"][0]["text"]
+        cache_key = ("QA", evaluation_id, formatted_text)
+        logger.info(
+            f"[INFO] Submitting Q&A answer '{formatted_text}' to evaluation '{evaluation_id}'..."
+        )
+        return self._post_submission(
+            evaluation_id=evaluation_id,
+            payload=payload,
+            cache_key=cache_key,
+            allow_duplicate=allow_duplicate,
+            timeout=timeout,
+            duplicate_label=formatted_text,
+        )
 
 
 def main() -> None:

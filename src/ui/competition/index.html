@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>KIS Competition Workstation | UIT Multimodal Retrieval</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=07e2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -358,37 +358,101 @@
           <section class="sidebar-card submission-target-card">
             <div class="card-header">
               <span class="section-tag">TARGET COORDINATES</span>
+              <div class="submit-task-toggle" role="group" aria-label="Submission task type">
+                <button id="submitTaskKisBtn" type="button" class="task-type-pill active" data-task="kis">KIS</button>
+                <button id="submitTaskQaBtn" type="button" class="task-type-pill" data-task="qa">QA</button>
+              </div>
               <span class="target-status-badge" id="targetStatusBadge">No Target Selected</span>
             </div>
 
-            <div class="target-details-grid">
-              <div class="target-field">
+            <div class="target-video-row">
+              <div class="target-field target-field-wide">
                 <span class="field-label">VIDEO ID</span>
                 <input type="text" id="targetVideoId" class="target-input" placeholder="e.g. L05_V014" spellcheck="false">
               </div>
-              <div class="target-field">
+              <div class="target-field" id="kisDurationField">
                 <span class="field-label">DURATION</span>
                 <span class="target-value duration" id="targetDurationVal">0.00s</span>
               </div>
-              <div class="target-field">
-                <span class="field-label">START (SEC)</span>
-                <input type="number" id="targetStartSec" class="target-input-num" step="0.04" min="0" value="0.00">
+            </div>
+
+            <!-- KIS Range Controls -->
+            <div id="kisSubmitControls">
+              <div class="target-details-grid">
+                <div class="target-field">
+                  <span class="field-label">START (SEC)</span>
+                  <input type="number" id="targetStartSec" class="target-input-num" step="0.04" min="0" value="0.00">
+                </div>
+                <div class="target-field">
+                  <span class="field-label">END (SEC)</span>
+                  <input type="number" id="targetEndSec" class="target-input-num" step="0.04" min="0" value="0.00">
+                </div>
               </div>
-              <div class="target-field">
-                <span class="field-label">END (SEC)</span>
-                <input type="number" id="targetEndSec" class="target-input-num" step="0.04" min="0" value="0.00">
+
+              <div class="target-ms-preview">
+                Bounds: <span class="ms-code" id="targetMsBounds">0ms - 0ms</span>
+              </div>
+
+              <!-- Presets -->
+              <div class="preset-buttons-row">
+                <button id="presetTightBtn" class="btn-preset" title="Tight 1.0s window (+-0.5s around center)">Tight +-0.5s</button>
+                <button id="presetShotBtn" class="btn-preset" title="Exact detected shot interval">Shot Bounds</button>
+                <button id="presetWindowBtn" class="btn-preset" title="Standard 5.0s window (+-2.5s around center)">Window +-2.5s</button>
               </div>
             </div>
 
-            <div class="target-ms-preview">
-              Bounds: <span class="ms-code" id="targetMsBounds">0ms - 0ms</span>
-            </div>
+            <!-- Task 07E: Competition Q&A Controls -->
+            <div id="qaSubmitPanel" class="qa-submit-panel hidden">
+              <div class="qa-field-block">
+                <span class="field-label">PINNED QUESTION (FINALS HINTS)</span>
+                <input
+                  type="text"
+                  id="qaQuestionInput"
+                  class="qa-question-input"
+                  placeholder="Pin judge question here while running incremental hints..."
+                  autocomplete="off"
+                  spellcheck="false"
+                >
+              </div>
 
-            <!-- Presets -->
-            <div class="preset-buttons-row">
-              <button id="presetTightBtn" class="btn-preset" title="Tight 1.0s window (+-0.5s around center)">Tight +-0.5s</button>
-              <button id="presetShotBtn" class="btn-preset" title="Exact detected shot interval">Shot Bounds</button>
-              <button id="presetWindowBtn" class="btn-preset" title="Standard 5.0s window (+-2.5s around center)">Window +-2.5s</button>
+              <div class="qa-time-row">
+                <div class="target-field">
+                  <span class="field-label">TIME (MS)</span>
+                  <input type="number" id="qaTimeMsInput" class="target-input-num" step="40" min="0" value="0">
+                </div>
+                <div class="qa-mini-actions">
+                  <button type="button" id="qaSyncPlayheadBtn" class="btn-qa-mini" title="Sync TIME (MS) to current video playhead">Sync Playhead</button>
+                  <button type="button" id="qaExtractOcrDigitsBtn" class="btn-qa-mini" title="Extract digits 0-9 from active candidate OCR text">OCR -&gt; Digits</button>
+                </div>
+              </div>
+
+              <div class="qa-answer-row">
+                <div class="target-field">
+                  <span class="field-label">QA ANSWER (0-9 ONLY)</span>
+                  <input
+                    type="text"
+                    id="qaAnswerInput"
+                    class="qa-answer-input"
+                    inputmode="numeric"
+                    pattern="[0-9]*"
+                    placeholder="Digits 0-9 (e.g. 42)"
+                    autocomplete="off"
+                    spellcheck="false"
+                  >
+                </div>
+                <div class="target-field">
+                  <span class="field-label">FORMAT</span>
+                  <select id="qaFormatSelect" class="qa-format-select">
+                    <option value="aic_grounded" selected>ans-vid-ms</option>
+                    <option value="qa_prefixed">QA-ans-vid-ms</option>
+                    <option value="plain">Plain (0-9)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="target-ms-preview">
+                Preview: <span class="ms-code" id="qaPreviewText">?-?-0</span>
+              </div>
             </div>
 
             <!-- Submission Options -->
@@ -404,12 +468,17 @@
             </div>
 
             <!-- Primary Submission Action -->
-            <div class="submission-actions">
+            <div class="submission-actions" id="kisSubmissionActions">
               <button id="quickSubmitPlayheadBtn" class="btn-submit-secondary" title="Submit playhead +-0.5s (Hotkey S)">
                 <span>SUBMIT PLAYHEAD (S)</span>
               </button>
               <button id="submitTargetRangeBtn" class="btn-submit-primary">
                 <span class="btn-title">SUBMIT RANGE</span>
+              </button>
+            </div>
+            <div class="submission-actions hidden" id="qaSubmissionActions">
+              <button id="submitQaBtn" type="button" class="btn-submit-primary btn-submit-qa">
+                <span class="btn-title">SUBMIT QA (ENTER)</span>
               </button>
             </div>
           </section>
@@ -527,6 +596,6 @@
     </div>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=07e2"></script>
 </body>
 </html>

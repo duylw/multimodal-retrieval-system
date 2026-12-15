@@ -1015,6 +1015,141 @@ body.theme-dark {
   border-color: var(--text-dim);
 }
 
+/* Task 07E: KIS | QA Mode Toggle & Q&A Submission Panel */
+.submit-task-toggle {
+  display: inline-flex;
+  background-color: #0b111e;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.task-type-pill {
+  padding: 2px 8px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.task-type-pill.active {
+  background-color: #2563eb;
+  color: #ffffff;
+}
+
+.task-type-pill[data-task="qa"].active {
+  background-color: #10b981;
+  color: #06281e;
+}
+
+.target-video-row {
+  display: grid;
+  grid-template-columns: 1.4fr 0.8fr;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.qa-submit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.qa-field-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.qa-question-input,
+.qa-answer-input,
+.qa-format-select {
+  height: 28px;
+  padding: 0 8px;
+  background-color: #0b111e;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  color: var(--text-main);
+  font-size: 11.5px;
+}
+
+.qa-question-input:focus,
+.qa-answer-input:focus,
+.qa-format-select:focus {
+  outline: none;
+  border-color: #10b981;
+}
+
+.qa-answer-input {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 13px;
+  color: #34d399;
+}
+
+.qa-time-row,
+.qa-answer-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  align-items: end;
+}
+
+.qa-mini-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.btn-qa-mini {
+  flex: 1;
+  height: 28px;
+  padding: 0 6px;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  color: var(--text-main);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-qa-mini:hover {
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+
+.btn-submit-qa {
+  background: linear-gradient(135deg, #059669, #10b981);
+}
+
+.btn-submit-qa:hover {
+  filter: brightness(1.08);
+}
+
+.history-task-tag {
+  display: inline-block;
+  padding: 1px 4px;
+  margin-right: 4px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  background-color: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+}
+
+.history-task-tag.qa {
+  background-color: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+}
+
 .submission-options-row {
   display: flex;
   flex-direction: column;
@@ -3048,12 +3183,20 @@ body.theme-dark {
 }
 
 .docked-player-container .btn-mark,
-.docked-player-container .btn-preview-range,
-.docked-player-container .btn-modal-submit-range,
-.docked-player-container .btn-modal-submit-playhead {
+.docked-player-container .btn-preview-range {
   height: 24px;
   padding: 0 7px;
   font-size: 10px;
+}
+
+/* Hide duplicate modal submit buttons in Docked Cockpit mode; Cockpit Submit Dock is the single source of truth */
+.docked-player-container .modal-submit-group {
+  display: none !important;
+}
+
+/* Hide range In/Out mark controls when QA mode is active */
+body.task-mode-qa .mark-controls-group {
+  display: none !important;
 }
 
 .docked-player-container .filmstrip-card {
@@ -3131,4 +3274,8 @@ body.theme-dark {
     border-left: none;
     border-top: 1px solid var(--border-subtle);
   }
+}
+
+.hidden {
+  display: none !important;
 }

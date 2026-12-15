@@ -80,11 +80,12 @@ class SearchResult:
 
 @dataclass
 class DRESAnswer:
-    """Represents a single video moment answer for DRES KIS submission."""
-    mediaItemName: str
-    start: int  # Timestamp in milliseconds
-    end: int    # Timestamp in milliseconds
+    """Represents a single answer item for DRES API v2 KIS or Q&A submission."""
+    mediaItemName: Optional[str] = None
+    start: Optional[int] = None  # Timestamp in milliseconds (KIS)
+    end: Optional[int] = None    # Timestamp in milliseconds (KIS)
     mediaItemCollectionName: Optional[str] = None
+    text: Optional[str] = None   # Formatted answer string (Q&A)
 
 
 @dataclass
