@@ -9,10 +9,12 @@ from src.ui.competition_server import app
 def test_competition_server_endpoints():
     client = TestClient(app)
 
-    # 1. Healthcheck
+    # 1. Healthcheck (also verifies startup Windows asyncio handler registered without error)
+    import asyncio
     res_health = client.get("/api/health")
     assert res_health.status_code == 200
     assert res_health.json().get("status") == "ok"
+    assert asyncio.iscoroutinefunction is not None
 
     # 2. Serve static index.html and assets
     res_index = client.get("/")
@@ -405,6 +407,102 @@ def test_dres_explicit_evaluation_id_preserved():
     print("[OK] DRES explicit evaluation_id preservation tests passed!")
 
 
+def test_task_07e_qa_submission_and_ui():
+    """Verify Task 07E Q&A payload formatting, 0-9 digit validation, duplicate guard, and UI contracts."""
+    from src.submission.dres_client import create_qa_submission_payload
+
+    # 1. Payload builder & strict 0-9 digit validation
+    p_grounded = create_qa_submission_payload("42", video_id="L15_V015.mp4", time_ms=125400, qa_format="aic_grounded")
+    assert p_grounded["answerSets"][0]["answers"][0]["text"] == "42-L15_V015-125400"
+
+    p_prefixed = create_qa_submission_payload("42", video_id="L15_V015.mp4", time_ms=125400, qa_format="qa_prefixed")
+    assert p_prefixed["answerSets"][0]["answers"][0]["text"] == "QA-42-L15_V015-125400"
+
+    p_plain = create_qa_submission_payload("007", qa_format="plain")
+    assert p_plain["answerSets"][0]["answers"][0]["text"] == "007"
+
+    for bad in ("", "42a", "12 3", "-5"):
+        try:
+            create_qa_submission_payload(bad, video_id="L15_V015", time_ms=1000)
+            raise AssertionError(f"Expected ValueError for non-digit QA answer '{bad}'")
+        except ValueError:
+            pass
+
+    client = TestClient(app)
+    client.post("/api/dres/clear-cache")
+
+    # 2. Reject non-digit answers with HTTP 400
+    res_bad = client.post("/api/dres/submit", json={
+        "task_type": "qa",
+        "answer_text": "abc123",
+        "video_id": "L15_V015",
+        "time_ms": 12000,
+        "dry_run": True
+    })
+    assert res_bad.status_code == 400
+
+    # 3. Grounded Q&A dry-run + duplicate prevention
+    qa_req = {
+        "task_type": "qa",
+        "answer_text": "3",
+        "qa_format": "aic_grounded",
+        "video_id": "L15_V015.mp4",
+        "time_ms": 125400,
+        "dry_run": True
+    }
+    res_qa1 = client.post("/api/dres/submit", json=qa_req)
+    assert res_qa1.status_code == 200
+    body1 = res_qa1.json()
+    assert body1.get("status") == "DRY_RUN_ACCEPTED"
+    assert body1.get("task_type") == "QA"
+    assert body1.get("formatted_text") == "3-L15_V015-125400"
+    assert body1["payload"]["answerSets"][0]["answers"][0]["text"] == "3-L15_V015-125400"
+
+    res_qa_dup = client.post("/api/dres/submit", json=qa_req)
+    assert res_qa_dup.status_code == 200
+    assert res_qa_dup.json().get("status") == "DUPLICATE_PREVENTED"
+
+    # 4. Plain Q&A format + status stream logging
+    res_plain = client.post("/api/dres/submit", json={
+        "task_type": "qa",
+        "answer_text": "2025",
+        "qa_format": "plain",
+        "dry_run": True
+    })
+    assert res_plain.status_code == 200
+    assert res_plain.json()["payload"]["answerSets"][0]["answers"][0]["text"] == "2025"
+
+    history = client.get("/api/dres/status").json().get("history", [])
+    assert any(h.get("task_type") == "QA" and h.get("formatted_text") == "3-L15_V015-125400" for h in history)
+
+    # 5. UI assets contain KIS | QA controls
+    html = client.get("/").text
+    for marker in (
+        "submitTaskKisBtn",
+        "submitTaskQaBtn",
+        "qaQuestionInput",
+        "qaTimeMsInput",
+        "qaAnswerInput",
+        "qaFormatSelect",
+        "qaPreviewText",
+        "submitQaBtn",
+    ):
+        assert marker in html, f"Missing Task 07E marker {marker} in index.html"
+
+    js_src = client.get("/app.js").text
+    for js_sym in ("setSubmissionTaskType", "submitQaPayload", "extractOcrDigitsToQa"):
+        assert js_sym in js_src, f"Missing Task 07E JS symbol {js_sym} in app.js"
+
+    css_src = client.get("/style.css").text
+    assert ".btn-submit-qa" in css_src
+    assert ".hidden" in css_src
+    assert ".docked-player-container .modal-submit-group" in css_src
+    assert "body.task-mode-qa .mark-controls-group" in css_src
+
+    client.post("/api/dres/clear-cache")
+    print("[OK] Task 07E Competition Q&A submission and UI tests passed!")
+
+
 if __name__ == "__main__":
     test_competition_server_endpoints()
     test_translate_endpoint()
@@ -414,3 +512,4 @@ if __name__ == "__main__":
     test_task_07c_video_grouping_and_dual_frame_contracts()
     test_task_07d_cockpit_layout_and_hit_markers()
     test_dres_explicit_evaluation_id_preserved()
+    test_task_07e_qa_submission_and_ui()

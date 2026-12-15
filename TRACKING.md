@@ -9,9 +9,9 @@
 
 ## 1. Overall Status
 
-* **Current Stage:** **Milestone 5: Competition Retrieval & Cockpit Optimization (`Task 07A` - `Task 07D`)**
-* **Overall Progress:** `Milestone 0-5 Completed (100% Architecture & Competition Optimization Complete)`
-* **Current Focus:** Completed [Task 07D](file:///d:/UIT/TX/doan/tasks/task-07d-cockpit-layout-and-timeline-markers.md) (Zero-Popup Split Cockpit Layout & Timeline Hit Markers); ready for live KIS evaluation and thesis finalization.
+* **Current Stage:** **Milestone 5: Competition Retrieval & Cockpit Optimization (`Task 07A` - `Task 07E`)**
+* **Overall Progress:** `Milestone 0-5 Completed (Task 00 - 07E Complete)`
+* **Current Focus:** Completed [Task 07E](file:///d:/UIT/TX/doan/tasks/task-07e-qa-task-support.md) (Competition Q&A Task Support & Incremental Finals Hint Workflow); ready for live KIS & Q&A evaluation.
 
 ---
 
@@ -35,6 +35,7 @@
 | **Task 07B** | Keyframe Similarity Search & Active Filtering | 0ms FAISS `reconstruct` image similarity, `-v:` exclude bar, session video blacklist, batch scope picker | **Completed** | [task-07b](file:///d:/UIT/TX/doan/tasks/task-07b-similarity-search-and-active-filtering.md) | [query_parser.py](file:///d:/UIT/TX/doan/src/retrieval/query_parser.py), [search_engine.py](file:///d:/UIT/TX/doan/src/retrieval/search_engine.py), [competition_server.py](file:///d:/UIT/TX/doan/src/ui/competition_server.py), [src/ui/competition/](file:///d:/UIT/TX/doan/src/ui/competition) |
 | **Task 07C** | Video Grouping View & Dual-Frame Sequence Cards | Chronological `By Video` horizontal strips, paired `Stage 1 -> (+Δt) -> Stage 2` cards | **Completed** | [task-07c](file:///d:/UIT/TX/doan/tasks/task-07c-video-grouping-and-sequence-cards.md) | [competition_server.py](file:///d:/UIT/TX/doan/src/ui/competition_server.py), [src/ui/competition/](file:///d:/UIT/TX/doan/src/ui/competition), [tests/test_competition_workstation.py](file:///d:/UIT/TX/doan/tests/test_competition_workstation.py) |
 | **Task 07D** | Zero-Popup Cockpit Layout & Timeline Hit Markers | Compact header stopwatch, persistent right-hand Verification & Submit Dock, inline `+-10s` strip, scrubber hit ticks | **Completed** | [task-07d](file:///d:/UIT/TX/doan/tasks/task-07d-cockpit-layout-and-timeline-markers.md) | [src/ui/competition/](file:///d:/UIT/TX/doan/src/ui/competition), [competition-workstation-guide.md](file:///d:/UIT/TX/doan/docs/guides/competition-workstation-guide.md), [tests/test_competition_workstation.py](file:///d:/UIT/TX/doan/tests/test_competition_workstation.py) |
+| **Task 07E** | Competition Q&A Task Support & Incremental Hints | DRES `<ans>-<vid>-<ms>` payload, `0-9` answer validation, `KIS \| QA` dock switch, pinned question for progressive Finals hints | **Completed** | [task-07e](file:///d:/UIT/TX/doan/tasks/task-07e-qa-task-support.md) | [dres_client.py](file:///d:/UIT/TX/doan/src/submission/dres_client.py), [competition_server.py](file:///d:/UIT/TX/doan/src/ui/competition_server.py), [src/ui/competition/](file:///d:/UIT/TX/doan/src/ui/competition), [tests/test_competition_workstation.py](file:///d:/UIT/TX/doan/tests/test_competition_workstation.py) |
 
 ---
 
@@ -69,6 +70,7 @@
   * [x] Instant Keyframe Similarity (`0ms` FAISS reconstruct), Exclude (`-v`), Video Blacklist, & Batch Scope Filter ([Task 07B](file:///d:/UIT/TX/doan/tasks/task-07b-similarity-search-and-active-filtering.md)).
   * [x] Video Grouping Strips (`By Video`) & Dual-Frame Sequential Result Cards ([Task 07C](file:///d:/UIT/TX/doan/tasks/task-07c-video-grouping-and-sequence-cards.md)).
   * [x] Zero-Popup Split Cockpit Layout, Timeline Hit Markers, & Compact Header Timer ([Task 07D](file:///d:/UIT/TX/doan/tasks/task-07d-cockpit-layout-and-timeline-markers.md)).
+  * [x] Competition Q&A Task Support (`<ans>-<vid>-<ms>`), `0-9` digit validation, & Incremental Finals Hint Workflow ([Task 07E](file:///d:/UIT/TX/doan/tasks/task-07e-qa-task-support.md)).
 
 ---
 
