@@ -21,7 +21,7 @@ try:
 except ImportError:
     easyocr = None
 
-from src.common.base import BaseExtractor
+from src.common.base import BaseExtractor, resolve_keyframe_path
 from src.common.config import ConfigManager
 from src.common.types import KeyframeRecord, OCRRecord
 from src.indexers.metadata_db import MetadataDB
@@ -50,6 +50,7 @@ class OCRExtractor(BaseExtractor):
         self.use_prefilter: bool = True
 
         db_file = db_path or self.config.get("paths", {}).get("metadata_db", "data/metadata.db")
+        self.keyframes_dir: str = self.config.get("paths", {}).get("keyframes_dir", "data/keyframes")
         self.db = MetadataDB(db_file)
         self.ocr_engine: Optional[Any] = None
 
@@ -145,7 +146,7 @@ class OCRExtractor(BaseExtractor):
         2. EasyOCR text detection + Vietnamese recognition.
         3. Confidence filtering and text normalization.
         """
-        img_path = keyframe.file_path
+        img_path = resolve_keyframe_path(keyframe.file_path, keyframe.video_id, self.keyframes_dir)
         if not Path(img_path).exists():
             logger.warning(f"[WARNING] Keyframe file does not exist: {img_path}")
             return []

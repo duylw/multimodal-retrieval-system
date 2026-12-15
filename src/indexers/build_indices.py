@@ -41,6 +41,12 @@ def parse_args() -> argparse.Namespace:
         help="Path to YAML configuration file."
     )
     parser.add_argument(
+        "--features-dir",
+        type=str,
+        default=None,
+        help="Override base features directory containing visual/*.npz caches."
+    )
+    parser.add_argument(
         "--output-dir",
         type=str,
         default="data/indices",
@@ -115,7 +121,7 @@ def main() -> int:
     """Main CLI entry point for index builder."""
     args = parse_args()
     cfg = ConfigManager(args.config).config
-    features_dir = Path(cfg.get("paths", {}).get("features_dir", "data/features"))
+    features_dir = Path(args.features_dir or cfg.get("paths", {}).get("features_dir", "data/features"))
     output_dir = Path(args.output_dir)
 
     success = False

@@ -14,6 +14,7 @@ from typing import Dict, List, Optional
 from loguru import logger
 import torch
 
+from src.common.base import list_target_video_ids
 from src.common.config import ConfigManager
 from src.extractors.ocr import OCRExtractor
 from src.indexers.metadata_db import MetadataDB
@@ -40,11 +41,40 @@ def parse_args() -> argparse.Namespace:
         type=str,
         help="Process all video files in the specified directory."
     )
+    group.add_argument(
+        "--from-db",
+        action="store_true",
+        help="Discover all video IDs directly from metadata.db (no raw .mp4 files needed)."
+    )
     parser.add_argument(
         "--config",
         type=str,
         default="configs/default_config.yaml",
         help="Path to YAML configuration file."
+    )
+    parser.add_argument(
+        "--keyframes-dir",
+        type=str,
+        default=None,
+        help="Override keyframes root directory for portable path resolution."
+    )
+    parser.add_argument(
+        "--db-path",
+        type=str,
+        default=None,
+        help="Override metadata.db path."
+    )
+    parser.add_argument(
+        "--batches",
+        type=str,
+        default=None,
+        help="Optional comma-separated batch prefixes to process (e.g. L13,L14)."
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Optional max number of videos to process in this run."
     )
     parser.add_argument(
         "--force",
@@ -151,7 +181,13 @@ def main() -> int:
     """Main CLI entry point for Stage 4."""
     args = parse_args()
     cfg = ConfigManager(args.config).config
-    db = MetadataDB(cfg.get("paths", {}).get("metadata_db", "data/metadata.db"))
+    paths_cfg = cfg.setdefault("paths", {})
+    if args.db_path:
+        paths_cfg["metadata_db"] = args.db_path
+    if args.keyframes_dir:
+        paths_cfg["keyframes_dir"] = args.keyframes_dir
+
+    db = MetadataDB(paths_cfg.get("metadata_db", "data/metadata.db"))
     if args.gpu:
         cfg.setdefault("ocr_model", {})["use_gpu"] = True
         logger.info("[INFO] Forcing EasyOCR execution on GPU (CUDA) via CLI flag.")
@@ -170,27 +206,28 @@ def main() -> int:
             success = process_video(extractor, db, args.video_id, force=args.force)
             return 0 if success else 1
         else:
-            v_dir = Path(args.video_dir)
-            if not v_dir.exists() or not v_dir.is_dir():
-                logger.error(f"[ERROR] Specified video directory does not exist: {v_dir}")
+            try:
+                video_ids = list_target_video_ids(
+                    db=db,
+                    video_dir=args.video_dir,
+                    from_db=args.from_db,
+                    batches=args.batches,
+                    limit=args.limit,
+                )
+            except FileNotFoundError as err:
+                logger.error(f"[ERROR] {err}")
                 return 1
 
-            video_files = sorted([
-                f for f in v_dir.iterdir()
-                if f.suffix.lower() in [".mp4", ".mkv", ".avi"] and not f.name.startswith(".")
-            ])
+            summary = {"total": len(video_ids), "completed": 0, "skipped": 0, "failed": 0}
+            logger.info(f"[INFO] Starting batch on-screen text extraction on {len(video_ids)} videos...")
 
-            summary = {"total": len(video_files), "completed": 0, "skipped": 0, "failed": 0}
-            logger.info(f"[INFO] Starting batch on-screen text extraction on {len(video_files)} videos...")
-
-            for idx, vid_path in enumerate(video_files, 1):
-                video_id = vid_path.stem
+            for idx, video_id in enumerate(video_ids, 1):
                 if not args.force and db.is_stage_completed(video_id, "ocr"):
-                    logger.info(f"[SKIP] [{idx}/{len(video_files)}] OCR text extraction already COMPLETED for {video_id}.")
+                    logger.info(f"[SKIP] [{idx}/{len(video_ids)}] OCR text extraction already COMPLETED for {video_id}.")
                     summary["skipped"] += 1
                     continue
 
-                logger.info(f"[INFO] [{idx}/{len(video_files)}] Processing '{video_id}'...")
+                logger.info(f"[INFO] [{idx}/{len(video_ids)}] Processing '{video_id}'...")
                 try:
                     ok = process_video(extractor, db, video_id, force=args.force)
                     if ok:

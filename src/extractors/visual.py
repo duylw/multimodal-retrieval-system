@@ -14,7 +14,7 @@ from loguru import logger
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 
-from src.common.base import BaseExtractor
+from src.common.base import BaseExtractor, resolve_keyframe_path
 from src.common.config import ConfigManager
 from src.common.types import KeyframeRecord, ShotRecord
 from src.indexers.metadata_db import MetadataDB
@@ -58,6 +58,7 @@ class VisualExtractor(BaseExtractor):
         super().__init__(config)
 
         self.db = MetadataDB(self.config.get("paths", {}).get("metadata_db", "data/metadata.db"))
+        self.keyframes_dir = self.config.get("paths", {}).get("keyframes_dir", "data/keyframes")
         self.models_dir = self.config.get("paths", {}).get("models_dir", "models")
         self.visual_cfg = self.config.get("visual_model", {})
         self.primary_model_name = self.visual_cfg.get(
@@ -232,8 +233,11 @@ class VisualExtractor(BaseExtractor):
             logger.warning(f"[WARNING] No keyframes provided for video {video_id}.")
             return np.empty((0, self.embedding_dim), dtype=np.float32), []
 
-        # 1. Extract individual keyframe vectors
-        img_paths = [k.file_path for k in keyframes]
+        # 1. Extract individual keyframe vectors (resolving paths portably across OSes)
+        img_paths = [
+            resolve_keyframe_path(k.file_path, video_id, self.keyframes_dir)
+            for k in keyframes
+        ]
         logger.info(f"[INFO] Extracting SigLIP embeddings for {len(img_paths)} keyframes of '{video_id}'...")
 
         kf_embeddings = self.extract_image_embeddings(img_paths)
@@ -241,7 +245,7 @@ class VisualExtractor(BaseExtractor):
         # Build individual keyframe metadata with shot temporal intervals
         shot_map = {s.shot_id: s for s in shots}
         kf_meta = []
-        for k in keyframes:
+        for k, resolved_path in zip(keyframes, img_paths):
             shot_rec = shot_map.get(k.shot_id)
             kf_meta.append({
                 "video_id": k.video_id,
@@ -250,7 +254,7 @@ class VisualExtractor(BaseExtractor):
                 "timestamp_sec": k.timestamp_sec,
                 "start_sec": shot_rec.start_sec if shot_rec else k.timestamp_sec,
                 "end_sec": shot_rec.end_sec if shot_rec else k.timestamp_sec,
-                "file_path": k.file_path,
+                "file_path": resolved_path,
                 "is_shot_center": k.is_shot_center,
                 "blur_score": k.blur_score,
                 "is_shot_pooled": False,
